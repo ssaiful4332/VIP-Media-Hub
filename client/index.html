@@ -1,15 +1,529 @@
 <!DOCTYPE html>
 <html lang="bn">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="theme-color" content="#090909">
-  <title>VIP Media Hub</title>
-  <meta name="description" content="VIP Media Hub - Your Premium Cinema Experience">
-  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Unlimited Vids</title>
+    <!-- টেলিগ্রাম ওয়েব অ্যাপ এসডিকে -->
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+
+    <!-- Firebase SDK for Realtime Database -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
+        import { getDatabase, ref, push, remove, update, onValue, set } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
+
+        const firebaseConfig = {
+            apiKey: "AIzaSyCbVizR7Lq1Y71w3tOjwzMxI0R8g8sBCK4",
+            authDomain: "unlimited-vids-8d309.firebaseapp.com",
+            databaseURL: "https://unlimited-vids-8d309-default-rtdb.firebaseio.com",
+            projectId: "unlimited-vids-8d309",
+            storageBucket: "unlimited-vids-8d309.firebasestorage.app",
+            messagingSenderId: "866862984118",
+            appId: "1:866862984118:web:caf3d61c60fdd487ef6f17",
+            measurementId: "G-YKNY6RPTYN"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const db = getDatabase(app);
+
+        let tg = window.Telegram.WebApp;
+        tg.expand();
+
+        const videoListContainer = document.getElementById('videoListContainer');
+        const adminVideoList = document.getElementById('adminVideoList');
+        const searchInput = document.getElementById('searchInput');
+        const noticeText = document.getElementById('noticeText');
+        const vidThumbInput = document.getElementById('vidThumb');
+        const thumbPreviewImg = document.getElementById('thumbPreviewImg');
+
+        let allVideosData = {};
+        let currentCategory = 'All'; 
+        let favoritesList = JSON.parse(localStorage.getItem('my_favorites') || '[]');
+        let historyList = JSON.parse(localStorage.getItem('watch_history') || '[]');
+        let currentAdminPass = 'Lamiya'; 
+
+        if(localStorage.getItem('theme') === 'light') {
+            document.body.classList.add('light-theme');
+        }
+
+        const videosRef = ref(db, 'videos');
+        const noticeRef = ref(db, 'notice');
+        const adminPassRef = ref(db, 'admin_password');
+
+        onValue(videosRef, (snapshot) => {
+            const data = snapshot.val();
+            allVideosData = data || {};
+            renderVideos();
+            renderAdminList();
+            updateStats();
+        });
+
+        onValue(noticeRef, (snapshot) => {
+            const notice = snapshot.val();
+            if(notice) {
+                noticeText.innerText = notice;
+            }
+        });
+
+        onValue(adminPassRef, (snapshot) => {
+            const savedPass = snapshot.val();
+            if(savedPass) {
+                currentAdminPass = String(savedPass);
+            }
+        });
+
+        function updateStats() {
+            let totalVideos = Object.keys(allVideosData).length;
+            let totalViews = 0;
+            Object.values(allVideosData).forEach(video => {
+                totalViews += (video.views || 0);
+            });
+            document.getElementById('totalVideosCount').innerText = totalVideos;
+            document.getElementById('totalViewsCount').innerText = totalViews;
+        }
+
+        if(vidThumbInput) {
+            vidThumbInput.addEventListener('input', function() {
+                let url = this.value.trim();
+                if(url) {
+                    thumbPreviewImg.src = url;
+                    thumbPreviewImg.style.display = 'block';
+                } else {
+                    thumbPreviewImg.style.display = 'none';
+                }
+            });
+        }
+
+        window.renderVideos = function() {
+            videoListContainer.innerHTML = '';
+            const searchQuery = searchInput.value.toLowerCase();
+            let keys = Object.keys(allVideosData);
+
+            if (currentCategory === 'Popular') {
+                keys.sort((a, b) => (allVideosData[b].views || 0) - (allVideosData[a].views || 0));
+            } else {
+                keys.reverse();
+            }
+
+            let filteredKeys = keys.filter(id => {
+                let video = allVideosData[id];
+                let matchesSearch = video.title.toLowerCase().includes(searchQuery) || id.toLowerCase().includes(searchQuery);
+
+                if (currentCategory === 'Favorites') return matchesSearch && favoritesList.includes(id);
+                if (currentCategory === 'History') return matchesSearch && historyList.includes(id);
+                if (currentCategory === 'Popular') return matchesSearch;
+
+                let matchesCategory = currentCategory === 'All' || video.category === currentCategory;
+                return matchesSearch && matchesCategory;
+            });
+
+            if (filteredKeys.length === 0) {
+                if(currentCategory === 'Favorites') {
+                    videoListContainer.innerHTML = '<div class="no-video">আপনার কোনো ফেভারিট ভিডিও নেই! ❤️ আইকনে ক্লিক করে সেভ করুন।</div>';
+                } else if(currentCategory === 'History') {
+                    videoListContainer.innerHTML = '<div class="no-video">আপনি এখনো কোনো ভিডিও দেখেননি!</div>';
+                } else {
+                    videoListContainer.innerHTML = '<div class="no-video">কোনো ভিডিও পাওয়া যায়নি।</div>';
+                }
+                return;
+            }
+
+            filteredKeys.forEach((id) => {
+                let video = allVideosData[id];
+                let likes = video.likes || 0;
+                let views = video.views || 0;
+                let duration = video.duration || '2:30';
+                let isFav = favoritesList.includes(id);
+                let isHot = views > 10 || likes > 5; 
+
+                videoListContainer.innerHTML += `
+                    <div class="video-card" id="vid-${id}">
+                        <div class="thumbnail-container" id="thumb-card-${id}">
+                            <span class="preview-badge">${video.category || 'General'}</span>
+                            <span class="duration-badge">⏱️ ${duration}</span>
+                            ${isHot ? '<span class="hot-badge">🔥 Hot</span>' : ''}
+                            <img src="${video.thumb}" alt="Thumbnail" oncontextmenu="return false;">
+                        </div>
+                        <div class="video-info">
+                            <div class="video-title">${video.title}</div>
+                            
+                            <div class="video-id-section" onclick="copyVideoDirectLink('${id}')">
+                                <span>🔑 ID: ${id}</span>
+                                <span class="copy-hint-text">📋 কপি লিংক</span>
+                            </div>
+
+                            <div class="video-meta">
+                                <span>👁️ <span id="view-count-${id}">${views}</span> Views</span>
+                                <div style="display: flex; gap: 6px; align-items: center;">
+                                    <button class="fav-btn-action" onclick="toggleFavorite('${id}')">${isFav ? '❤️' : '🤍'}</button>
+                                    <button class="like-btn-action" onclick="handleLike('${id}', event)">❤️ <span id="like-count-${id}">${likes}</span></button>
+                                </div>
+                            </div>
+                            
+                            <button class="unlock-btn" onclick="openDirectVideo('${video.link}', '${id}')">▶ WATCH VIDEO</button>
+                        </div>
+                    </div>
+                `;
+            });
+
+            checkUrlHashAndScroll();
+        }
+
+        function checkUrlHashAndScroll() {
+            const hash = window.location.hash; 
+            if (hash) {
+                const targetElement = document.querySelector(hash);
+                if (targetElement) {
+                    setTimeout(() => {
+                        targetElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        targetElement.classList.add('highlight-flash');
+                        setTimeout(() => { targetElement.classList.remove('highlight-flash'); }, 3000);
+                    }, 400);
+                }
+            }
+        }
+
+        window.toggleFavorite = function(id) {
+            if(favoritesList.includes(id)) {
+                favoritesList = favoritesList.filter(item => item !== id);
+            } else {
+                favoritesList.push(id);
+            }
+            localStorage.setItem('my_favorites', JSON.stringify(favoritesList));
+            renderVideos();
+        }
+
+        window.shareApp = function() {
+            let botUrl = "https://t.me/unlimited_vids_bot";
+            let telegramShareUrl = `https://t.me/share/url?url=${encodeURIComponent(botUrl)}&text=${encodeURIComponent("🔥 সেরা সব ভিডিও দেখতে আমাদের মিনি অ্যাপে ভিজিট করুন:")}`;
+            if (tg && tg.openTelegramLink) {
+                tg.openTelegramLink(telegramShareUrl);
+            } else {
+                window.open(telegramShareUrl, '_blank');
+            }
+        }
+
+        window.copyVideoDirectLink = function(id) {
+            let baseUrl = window.location.href.split('#')[0].split('?')[0];
+            let directLink = baseUrl + '#vid-' + id;
+            navigator.clipboard.writeText(directLink).then(() => {
+                alert(`সফল! ভিডিওটির ডাইরেক্ট লিংক কপি হয়েছে。\n\nলিংক: ${directLink}`);
+            }).catch(err => {
+                prompt("লিংকটি কপি করে নিন:", directLink);
+            });
+        }
+
+        window.openDirectVideo = function(link, id) {
+            incrementView(id);
+            if(!historyList.includes(id)) {
+                historyList.unshift(id);
+                if(historyList.length > 30) historyList.pop();
+                localStorage.setItem('watch_history', JSON.stringify(historyList));
+            }
+            window.open(link, '_blank');
+        }
+
+        window.filterCategory = function(cat, btn) {
+            currentCategory = cat;
+            document.querySelectorAll('.cat-tab').forEach(b => b.classList.remove('active-cat'));
+            btn.classList.add('active-cat');
+            renderVideos();
+        }
+
+        window.handleLike = function(id, event) {
+            let videoRef = ref(db, 'videos/' + id);
+            let currentLikes = (allVideosData[id].likes || 0) + 1;
+            update(videoRef, { likes: currentLikes });
+
+            let cardThumb = document.getElementById('thumb-card-' + id);
+            if(cardThumb) {
+                let emoji = document.createElement('div');
+                emoji.className = 'floating-heart';
+                emoji.innerHTML = Math.random() > 0.5 ? '❤️' : '🔥';
+                emoji.style.left = (event.clientX - cardThumb.getBoundingClientRect().left - 15) + 'px';
+                emoji.style.bottom = '20px';
+                cardThumb.appendChild(emoji);
+                setTimeout(() => { emoji.remove(); }, 1000);
+            }
+        }
+
+        window.incrementView = function(id) {
+            let videoRef = ref(db, 'videos/' + id);
+            let currentViews = (allVideosData[id].views || 0) + 1;
+            update(videoRef, { views: currentViews });
+        }
+
+        function renderAdminList() {
+            adminVideoList.innerHTML = '';
+            let keys = Object.keys(allVideosData).reverse();
+            if(keys.length === 0) {
+                adminVideoList.innerHTML = '<div style="color:#94a3b8; font-size:12px; text-align:center; padding: 15px;">⚠️ ডাটাবেসে কোনো ভিডিও নেই!</div>';
+                return;
+            }
+            keys.forEach((id) => {
+                let video = allVideosData[id];
+                adminVideoList.innerHTML += `
+                    <div class="admin-item">
+                        <div style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 180px;">
+                            <b>${video.title}</b><br>
+                            <span style="font-size:10px; color:#38bdf8;">ID: ${id}</span>
+                        </div>
+                        <div style="display: flex; gap: 4px;">
+                            <button class="link-btn" onclick="copyVideoDirectLink('${id}')">লিংক</button>
+                            <button class="delete-btn" onclick="deleteVideo('${id}')">ডিলিট</button>
+                        </div>
+                    </div>
+                `;
+            });
+        }
+
+        window.addNewVideo = function() {
+            const title = document.getElementById('vidTitle').value;
+            const thumb = document.getElementById('vidThumb').value;
+            const link = document.getElementById('vidLink').value;
+            const duration = document.getElementById('vidDuration').value || '2:30';
+            const category = document.getElementById('vidCategory').value;
+
+            if(!title || !thumb || !link) {
+                alert('দয়া করে সবগুলো ঘর পূরণ করুন!');
+                return;
+            }
+
+            push(videosRef, {
+                title: title, thumb: thumb, link: link, duration: duration, category: category, likes: 0, views: 0, createdAt: Date.now()
+            }).then(() => {
+                document.getElementById('vidTitle').value = '';
+                document.getElementById('vidThumb').value = '';
+                document.getElementById('vidLink').value = '';
+                document.getElementById('vidDuration').value = '';
+                thumbPreviewImg.style.display = 'none';
+                alert('নতুন ভিডিও সফলভাবে যুক্ত হয়েছে!');
+            });
+        }
+
+        window.deleteVideo = function(id) {
+            if(confirm('আপনি কি এই ভিডিওটি ডিলিট করতে চান?')) {
+                remove(ref(db, 'videos/' + id));
+            }
+        }
+
+        window.updateNotice = function() {
+            const newNotice = document.getElementById('noticeInput').value;
+            if(!newNotice) { alert('নোটিশ লিখুন!'); return; }
+            set(noticeRef, newNotice).then(() => {
+                alert('নোটিশ আপডেট সফল হয়েছে!');
+                document.getElementById('noticeInput').value = '';
+            });
+        }
+
+        window.changeAdminPassword = function() {
+            const newPass = document.getElementById('newPassInput').value.trim();
+            if(!newPass || newPass.length < 4) { alert('কমপক্ষে ৪ অক্ষরের পাসওয়ার্ড বা পিন দিন!'); return; }
+            set(adminPassRef, newPass).then(() => {
+                alert('সফল! অ্যাডমিন পাসওয়ার্ড পরিবর্তন হয়ে গেছে।');
+                document.getElementById('newPassInput').value = '';
+            });
+        }
+
+        window.toggleTheme = function() {
+            document.body.classList.toggle('light-theme');
+            let theme = document.body.classList.contains('light-theme') ? 'light' : 'dark';
+            localStorage.setItem('theme', theme);
+        }
+
+        window.openSettings = function() {
+            let pass = prompt('অ্যাডমিন পাসওয়ার্ড বা পিন দিন:');
+            if(pass === currentAdminPass) {
+                document.getElementById('settingsModal').style.display = 'flex';
+            } else if(pass !== null) {
+                alert('ভুল পাসওয়ার্ড!');
+            }
+        }
+
+        window.closeSettings = function() {
+            document.getElementById('settingsModal').style.display = 'none';
+        }
+    </script>
+
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; user-select: none; }
+        body { background-color: #0b0f19; color: #ffffff; padding: 10px; display: flex; justify-content: center; transition: 0.3s; scroll-behavior: smooth; }
+
+        body.light-theme { background-color: #f1f5f9; color: #0f172a; }
+        body.light-theme .container .header .app-title { color: #0f172a; }
+        body.light-theme .icon-btn, body.light-theme .search-box, body.light-theme .cat-tab, body.light-theme .stats-box, body.light-theme .stat-item, body.light-theme .video-card, body.light-theme .modal-content, body.light-theme input, body.light-theme select { background: #ffffff; color: #0f172a; border-color: #cbd5e1; }
+        body.light-theme .notice-board { background: #e0f2fe; color: #0369a1; border-color: #bae6fd; }
+        body.light-theme .video-id-section { background: #f8fafc; border-color: #e2e8f0; color: #0284c7; }
+        body.light-theme .admin-list-container { background: #ffffff; border-color: #cbd5e1; }
+        body.light-theme .admin-item { background: #f8fafc; border-color: #e2e8f0; color: #0f172a; }
+
+        .container { width: 100%; max-width: 450px; }
+        .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+        .app-title { font-size: 18px; font-weight: bold; }
+        .header-btns { display: flex; gap: 5px; }
+        .icon-btn { background: #1e293b; border: none; color: #fff; padding: 6px 8px; border-radius: 8px; cursor: pointer; font-size: 11px; }
+
+        .bot-link-box { text-align: center; margin-bottom: 12px; font-size: 13px; color: #94a3b8; }
+        .bot-link-box a { color: #38bdf8; text-decoration: none; font-weight: bold; }
+
+        .notice-board { background: #1e1b4b; border: 1px solid #312e81; color: #c7d2fe; padding: 10px; border-radius: 8px; font-size: 12px; margin-bottom: 12px; text-align: center; }
+
+        .search-box { width: 100%; padding: 10px; background: #1e293b; border: 1px solid #334155; border-radius: 8px; color: #fff; margin-bottom: 12px; font-size: 14px; outline: none; }
+        .categories-container { display: flex; gap: 8px; overflow-x: auto; margin-bottom: 15px; padding-bottom: 5px; }
+        .categories-container::-webkit-scrollbar { display: none; }
+        .cat-tab { background: #1e293b; border: 1px solid #334155; color: #94a3b8; padding: 6px 14px; border-radius: 20px; font-size: 12px; cursor: pointer; white-space: nowrap; transition: 0.3s; }
+        .cat-tab.active-cat { background: #7c3aed; color: #fff; border-color: #7c3aed; font-weight: bold; }
+
+        .stats-box { background: #1e293b; border-radius: 12px; padding: 15px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 15px; text-align: center; }
+        .stat-item { background: #0f172a; padding: 10px; border-radius: 8px; }
+        .stat-item span { display: block; font-size: 12px; color: #94a3b8; }
+        .stat-item b { font-size: 16px; color: #fbbf24; }
+
+        .video-card { background: #1e293b; border-radius: 12px; overflow: hidden; margin-bottom: 15px; border: 1px solid #334155; transition: all 0.3s ease; }
+
+        @keyframes glowFlash {
+            0% { border-color: #7c3aed; box-shadow: 0 0 20px #7c3aed; transform: scale(1.02); }
+            50% { border-color: #db2777; box-shadow: 0 0 25px #db2777; transform: scale(1.02); }
+            100% { border-color: #334155; box-shadow: none; transform: scale(1); }
+        }
+        .highlight-flash { animation: glowFlash 3s ease-in-out; }
+
+        @keyframes floatUp {
+            0% { transform: translateY(0) scale(0.8); opacity: 1; }
+            100% { transform: translateY(-120px) scale(1.4); opacity: 0; }
+        }
+        .floating-heart { position: absolute; font-size: 24px; animation: floatUp 1s ease-out forwards; pointer-events: none; z-index: 10; }
+
+        .thumbnail-container { position: relative; width: 100%; height: 180px; }
+        .thumbnail-container img { width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+        .preview-badge { position: absolute; top: 10px; left: 10px; background: rgba(0,0,0,0.7); color: #fbbf24; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: bold; }
+        .duration-badge { position: absolute; bottom: 10px; right: 10px; background: rgba(0,0,0,0.8); color: #fff; padding: 2px 6px; border-radius: 4px; font-size: 11px; font-weight: bold; }
+        .hot-badge { position: absolute; top: 10px; right: 10px; background: #ef4444; color: #fff; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: bold; }
+
+        .video-info { padding: 12px; }
+        .video-title { font-size: 14px; margin-bottom: 8px; line-height: 1.4; }
+
+        .video-id-section { background: #0f172a; border: 1px dashed #334155; padding: 6px 10px; border-radius: 6px; display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: #38bdf8; margin-bottom: 8px; cursor: pointer; transition: 0.2s; }
+        .video-id-section:hover { background: #1e293b; border-color: #38bdf8; }
+        .copy-hint-text { background: #1e293b; padding: 2px 6px; border-radius: 4px; font-size: 10px; color: #cbd5e1; }
+
+        .video-meta { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: #94a3b8; margin-bottom: 10px; }
+        .like-btn-action { background: #0f172a; border: 1px solid #334155; color: #f43f5e; padding: 4px 10px; border-radius: 6px; cursor: pointer; font-size: 12px; }
+        .fav-btn-action { background: #0f172a; border: 1px solid #334155; padding: 4px 8px; border-radius: 6px; cursor: pointer; font-size: 12px; }
+        .unlock-btn { width: 100%; background: linear-gradient(135deg, #7c3aed, #db2777); color: #fff; border: none; padding: 10px; border-radius: 8px; font-weight: bold; cursor: pointer; transition: 0.3s; }
+
+        .modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.8); justify-content: center; align-items: center; z-index: 1000; padding: 15px; }
+        .modal-content { background: #1e293b; width: 100%; max-width: 400px; border-radius: 12px; padding: 20px; max-height: 90vh; overflow-y: auto; text-align: center; }
+        .modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; }
+        .close-btn { background: none; border: none; color: #fff; font-size: 18px; cursor: pointer; }
+        input, select, button.action-btn { width: 100%; padding: 10px; margin: 8px 0; border-radius: 8px; border: none; }
+        input, select { background: #0f172a; color: #fff; border: 1px solid #334155; outline: none; }
+        button.action-btn { background: #db2777; color: #fff; font-weight: bold; cursor: pointer; }
+
+        .thumb-preview-box { width: 100%; height: 120px; border: 1px dashed #334155; border-radius: 8px; margin-bottom: 8px; display: none; object-fit: cover; background: #0f172a; }
+
+        .admin-list-container { max-height: 220px; overflow-y: auto; padding-right: 4px; margin-top: 8px; border: 1px solid #334155; border-radius: 8px; padding: 8px; background: #0b0f19; }
+        .admin-item { display: flex; justify-content: space-between; align-items: center; background: #1e293b; padding: 8px 10px; border-radius: 6px; margin-bottom: 6px; font-size: 12px; text-align: left; gap: 8px; border: 1px solid #334155; }
+        .delete-btn { background: #ef4444; color: #fff; border: none; padding: 5px 10px; border-radius: 4px; cursor: pointer; font-size: 11px; font-weight: bold; }
+        .link-btn { background: #0284c7; color: #fff; border: none; padding: 5px 8px; border-radius: 4px; cursor: pointer; font-size: 11px; }
+
+        .no-video { text-align: center; color: #64748b; padding: 30px; font-size: 14px; }
+    </style>
 </head>
 <body>
-  <div id="root"></div>
-  <script type="module" src="/src/main.jsx"></script>
+    <div class="container">
+        <!-- হেডার অংশ -->
+        <div class="header">
+            <div class="app-title">Unlimited Vids</div>
+            <div class="header-btns">
+                <button class="icon-btn" onclick="shareApp()">🔗 Share</button>
+                <button class="icon-btn" onclick="toggleTheme()">🌓 Theme</button>
+                <button class="icon-btn" onclick="openSettings()">⚙️ Admin</button>
+            </div>
+        </div>
+
+        <div class="bot-link-box">
+            বট লিংক: <a href="https://t.me/unlimited_vids_bot" target="_blank">@unlimited_vids_bot</a>
+        </div>
+
+        <!-- নোটিশ বোর্ড -->
+        <div class="notice-board" id="noticeText">
+            📢 যেকোনো ভিডিও দেখতে নিচে স্ক্রোল করুন বা ক্যাটাগরি সিলেক্ট করুন!
+        </div>
+
+        <!-- সার্চ বক্স -->
+        <input type="text" id="searchInput" class="search-box" placeholder="🔍 ভিডিও সার্চ বা আইডি (ID) লিখুন..." oninput="renderVideos()">
+
+        <!-- ক্যাটাগরি ট্যাব -->
+        <div class="categories-container">
+            <button class="cat-tab active-cat" onclick="filterCategory('All', this)">All</button>
+            <button class="cat-tab" onclick="filterCategory('Favorites', this)">❤️ Favorites</button>
+            <button class="cat-tab" onclick="filterCategory('Popular', this)">🔥 Popular</button>
+            <button class="cat-tab" onclick="filterCategory('History', this)">🕒 History</button>
+            <button class="cat-tab" onclick="filterCategory('Trending', this)">⚡ Trending</button>
+            <button class="cat-tab" onclick="filterCategory('Latest', this)">✨ Latest</button>
+            <button class="cat-tab" onclick="filterCategory('Exclusive', this)">⭐ Exclusive</button>
+        </div>
+
+        <!-- স্ট্যাটাস বক্স -->
+        <div class="stats-box">
+            <div class="stat-item">
+                <span>মোট ভিডিও</span>
+                <b id="totalVideosCount">0</b>
+            </div>
+            <div class="stat-item">
+                <span>মোট ভিউজ</span>
+                <b id="totalViewsCount">0</b>
+            </div>
+        </div>
+
+        <!-- ভিডিও লিস্ট কন্টেইনার -->
+        <div id="videoListContainer">
+            <!-- ভিডিও কার্ডগুলো এখানে রেন্ডার হবে -->
+        </div>
+    </div>
+
+    <!-- অ্যাডমিন সেটিংস মডাল -->
+    <div id="settingsModal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3>👑 Admin Panel</h3>
+                <button class="close-btn" onclick="closeSettings()">✕</button>
+            </div>
+
+            <div style="text-align: left; font-size: 13px; margin-bottom: 5px; color: #94a3b8;">নতুন ভিডিও যোগ করুন:</div>
+            <input type="text" id="vidTitle" placeholder="ভিডিওর শিরোনাম (Title)">
+            <input type="text" id="vidThumb" placeholder="থাম্বনেইল ইমেজ লিংক (Thumbnail URL)">
+            <img id="thumbPreviewImg" class="thumb-preview-box" alt="Thumbnail Preview">
+            <input type="text" id="vidLink" placeholder="মূল ভিডিওর লিংক (Direct/Telegram Link)">
+            <input type="text" id="vidDuration" placeholder="সময়কাল যেমন 2:30 (Option)">
+            <select id="vidCategory">
+                <option value="Trending">Trending</option>
+                <option value="Latest">Latest</option>
+                <option value="Exclusive">Exclusive</option>
+                <option value="General">General</option>
+            </select>
+            <button class="action-btn" onclick="addNewVideo()">➕ ভিডিও পাবলিশ করুন</button>
+
+            <hr style="border: 0; border-top: 1px solid #334155; margin: 15px 0;">
+
+            <div style="text-align: left; font-size: 13px; margin-bottom: 5px; color: #94a3b8;">নোটিশ বোর্ড আপডেট করুন:</div>
+            <input type="text" id="noticeInput" placeholder="নতুন নোটিশ লিখুন...">
+            <button class="action-btn" style="background: #0284c7;" onclick="updateNotice()">📢 নোটিশ পরিবর্তন করুন</button>
+
+            <hr style="border: 0; border-top: 1px solid #334155; margin: 15px 0;">
+
+            <div style="text-align: left; font-size: 13px; margin-bottom: 5px; color: #94a3b8;">সিকিউরিটি ও পাসওয়ার্ড পরিবর্তন:</div>
+            <input type="password" id="newPassInput" placeholder="নতুন পাসওয়ার্ড বা পিন লিখুন...">
+            <button class="action-btn" style="background: #7c3aed;" onclick="changeAdminPassword()">🔐 পাসওয়ার্ড আপডেট করুন</button>
+
+            <hr style="border: 0; border-top: 1px solid #334155; margin: 15px 0;">
+
+            <div style="text-align: left; font-size: 13px; margin-bottom: 5px; color: #94a3b8;">সকল ভিডিও ম্যানেজমেন্ট:</div>
+            <div class="admin-list-container" id="adminVideoList">
+                <!-- অ্যাডমিন লিস্ট এখানে দেখাবে -->
+            </div>
+        </div>
+    </div>
 </body>
 </html>
